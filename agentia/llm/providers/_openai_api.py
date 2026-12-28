@@ -465,6 +465,7 @@ class OpenAIAPIProvider(Provider):
         yield StreamPartTurnStart(role="assistant")
         # The output item currently being streamed, and whether it streamed any text
         item_type: str | None = None
+        item_id = _gen_id()
         streamed = False
         has_tool_calls = False
         final: dict[str, Any] = {}
@@ -476,14 +477,14 @@ class OpenAIAPIProvider(Provider):
                     item_type = e["item"].get("type")
                     streamed = False
                     if item_type == "message":
-                        yield StreamPartTextStart(id=_gen_id())
+                        yield StreamPartTextStart(id=item_id)
                     elif item_type == "reasoning" and reasoning_enabled:
-                        yield StreamPartReasoningStart(id=_gen_id())
+                        yield StreamPartReasoningStart(id=item_id)
 
                 case "response.output_text.delta" | "response.refusal.delta":
                     if item_type == "message" and e.get("delta"):
                         streamed = True
-                        yield StreamPartTextDelta(id=_gen_id(), delta=e["delta"])
+                        yield StreamPartTextDelta(id=item_id, delta=e["delta"])
 
                 case (
                     "response.reasoning_text.delta"
@@ -495,12 +496,12 @@ class OpenAIAPIProvider(Provider):
                         and e.get("delta")
                     ):
                         streamed = True
-                        yield StreamPartReasoningDelta(id=_gen_id(), delta=e["delta"])
+                        yield StreamPartReasoningDelta(id=item_id, delta=e["delta"])
 
                 case "response.reasoning_summary_part.added":
                     # Separate the summary blocks
                     if streamed and reasoning_enabled and e.get("summary_index", 0) > 0:
-                        yield StreamPartReasoningDelta(id=_gen_id(), delta="\n\n")
+                        yield StreamPartReasoningDelta(id=item_id, delta="\n\n")
 
                 case "response.output_item.done":
                     item = e["item"]
@@ -512,19 +513,17 @@ class OpenAIAPIProvider(Provider):
                                     p.text for p in parts if isinstance(p, TextPart)
                                 )
                                 if text:
-                                    yield StreamPartTextDelta(id=_gen_id(), delta=text)
+                                    yield StreamPartTextDelta(id=item_id, delta=text)
                             for p in parts:
                                 if isinstance(p, TextPart):
                                     for a in p.annotations:
                                         yield a
-                            yield StreamPartTextEnd(id=_gen_id())
+                            yield StreamPartTextEnd(id=item_id)
                         case "reasoning" if reasoning_enabled:
                             # Some providers only send the summary with the full item
                             if not streamed and (text := _reasoning_text(item)):
-                                yield StreamPartReasoningDelta(id=_gen_id(), delta=text)
-                            yield StreamPartReasoningEnd(
-                                id=_gen_id(), provider_data=item
-                            )
+                                yield StreamPartReasoningDelta(id=item_id, delta=text)
+                            yield StreamPartReasoningEnd(id=item_id, provider_data=item)
                         case "function_call":
                             has_tool_calls = True
                             yield _parse_tool_call(item)
@@ -532,6 +531,7 @@ class OpenAIAPIProvider(Provider):
                             if f := _parse_image(item):
                                 yield f
                     item_type = None
+                    item_id = _gen_id()
 
                 case "response.completed" | "response.incomplete":
                     final = e.get("response") or {}
